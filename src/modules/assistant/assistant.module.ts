@@ -1,17 +1,36 @@
-import { Body, Controller, Get, Injectable, Module, Post } from '@nestjs/common';
-import { ApiProperty, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Injectable, Module, Post, Res } from '@nestjs/common';
+import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsIn, IsOptional, IsString, ValidateNested } from 'class-validator';
+import type { Response } from 'express';
 import { Repository } from 'typeorm';
 import { AiGatewayService } from '../ai/ai-gateway.service';
-import type { AiUsageStats } from '../ai/ai-gateway.service';
+import type { AiChatMessage, AiUsageStats } from '../ai/ai-gateway.service';
 import { Customer } from '../customers/entities/customer.entity';
 import { Invoice } from '../invoices/entities/invoice.entity';
 import { Order } from '../orders/entities/order.entity';
 import { Product } from '../products/entities/product.entity';
 
+export class HistoryItemDto {
+  @ApiProperty({ enum: ['user', 'assistant'] })
+  @IsIn(['user', 'assistant'])
+  role!: 'user' | 'assistant';
+
+  @ApiProperty()
+  @IsString()
+  content!: string;
+}
+
 export class AssistantChatDto {
   @ApiProperty() @IsString() message!: string;
+
+  @ApiPropertyOptional({ type: [HistoryItemDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => HistoryItemDto)
+  history?: HistoryItemDto[];
 }
 
 export interface PendingAssistantAction {
@@ -198,6 +217,43 @@ export class AssistantController {
       toolsUsed,
       pendingAction,
     };
+  }
+
+  @Post('stream')
+  async stream(@Body() dto: AssistantChatDto, @Res() res: Response): Promise<void> {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message);
+    writeEvent('meta', { toolsUsed, pendingAction });
+
+    const trimmedHistory: AiChatMessage[] = (dto.history ?? [])
+      .slice(-8)
+      .map((h) => ({ role: h.role, content: h.content }));
+
+    const messages: AiChatMessage[] = [
+      {
+        role: 'system',
+        content: `شما دستیار هوشمند بیزورا هستید. پاسخ را به فارسی، واضح، کوتاه و با قالب Markdown بنویسید و فقط از این داده‌های واقعی پایگاه داده استفاده کنید:\n${context}`,
+      },
+      ...trimmedHistory,
+      { role: 'user', content: dto.message },
+    ];
+
+    const result = await this.aiGateway.streamChat(
+      messages,
+      (delta) => writeEvent('chunk', { delta }),
+      async () => context,
+    );
+
+    writeEvent('done', { provider: result.provider, fullText: result.fullText });
+    res.end();
   }
 }
 

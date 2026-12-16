@@ -1,9 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+export interface AiChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
 interface ChatCompletionResponse {
   choices?: Array<{ message?: { content?: string } }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+}
+
+interface ChatStreamDelta {
+  choices?: Array<{ delta?: { content?: string } }>;
 }
 
 interface ImageGenerationResponse {
@@ -37,6 +46,13 @@ export class AiGatewayService {
     return { ...this.usage };
   }
 
+  private resolveChatModel(): string {
+    const explicit = this.config.get<string>('AI_CHAT_MODEL', '');
+    if (explicit) return explicit;
+    const model = this.config.get<string>('AI_MODEL', 'gpt-4o-mini');
+    return model.includes('image') ? 'gpt-4o-mini' : model;
+  }
+
   async completeChat(
     systemPrompt: string,
     userPrompt: string,
@@ -45,7 +61,7 @@ export class AiGatewayService {
     this.usage.totalRequests += 1;
     const apiKey = this.config.get<string>('AI_API_KEY', '');
     const apiUrl = this.config.get<string>('AI_API_URL', '');
-    const model = this.config.get<string>('AI_MODEL', 'gpt-4o-mini');
+    const model = this.resolveChatModel();
     const timeoutMs = Number(this.config.get<string>('AI_TIMEOUT_MS', '15000')) || 15000;
 
     if (!apiKey || !apiUrl || apiKey === 'your-api-key-here') {
@@ -73,12 +89,8 @@ export class AiGatewayService {
           signal: controller.signal,
         });
 
-        if (response.status >= 500 && attempt === 0) {
-          continue;
-        }
-        if (!response.ok) {
-          break;
-        }
+        if (response.status >= 500 && attempt === 0) continue;
+        if (!response.ok) break;
 
         const data = (await response.json()) as ChatCompletionResponse;
         const content = data.choices?.[0]?.message?.content?.trim();
@@ -100,6 +112,83 @@ export class AiGatewayService {
     this.logger.warn('AI chat unavailable; using deterministic rule-based fallback.');
     this.usage.fallbackRequests += 1;
     return { reply: await fallback(), provider: 'rule-based' };
+  }
+
+  async streamChat(
+    messages: AiChatMessage[],
+    onChunk: (delta: string) => void,
+    fallback: () => Promise<string>,
+  ): Promise<{ fullText: string; provider: 'ai' | 'rule-based' }> {
+    this.usage.totalRequests += 1;
+    const apiKey = this.config.get<string>('AI_API_KEY', '');
+    const apiUrl = this.config.get<string>('AI_API_URL', '');
+    const model = this.resolveChatModel();
+    const timeoutMs = Number(this.config.get<string>('AI_TIMEOUT_MS', '15000')) || 15000;
+
+    if (apiKey && apiUrl && apiKey !== 'your-api-key-here') {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(`${apiUrl.replace(/\/+$/, '')}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({ model, messages, stream: true }),
+          signal: controller.signal,
+        });
+
+        if (response.ok && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+          let fullText = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const payload = trimmed.slice(5).trim();
+              if (payload === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(payload) as ChatStreamDelta;
+                const delta = parsed.choices?.[0]?.delta?.content;
+                if (delta) {
+                  fullText += delta;
+                  onChunk(delta);
+                }
+              } catch {
+                // Ignore partial JSON line
+              }
+            }
+          }
+
+          if (fullText.trim()) {
+            this.usage.aiRequests += 1;
+            return { fullText, provider: 'ai' };
+          }
+        }
+      } catch {
+        this.logger.warn('AI stream failed or timed out; streaming fallback response.');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    this.usage.fallbackRequests += 1;
+    const fallbackText = await fallback();
+    const words = fallbackText.split(/(\s+)/);
+    for (const w of words) {
+      if (w) onChunk(w);
+    }
+    return { fullText: fallbackText, provider: 'rule-based' };
   }
 
   async generateImage(
@@ -126,12 +215,8 @@ export class AiGatewayService {
         if (response.ok) {
           const data = (await response.json()) as ImageGenerationResponse;
           const first = data.data?.[0];
-          if (first?.url) {
-            return { imageUrl: first.url, provider: 'ai' };
-          }
-          if (first?.b64_json) {
-            return { imageUrl: `data:image/png;base64,${first.b64_json}`, provider: 'ai' };
-          }
+          if (first?.url) return { imageUrl: first.url, provider: 'ai' };
+          if (first?.b64_json) return { imageUrl: `data:image/png;base64,${first.b64_json}`, provider: 'ai' };
         }
       } catch {
         this.logger.warn('Image generation failed or timed out; returning SVG preview.');
