@@ -1,9 +1,11 @@
 import { Body, Controller, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AuthResponse, AuthService } from './auth.service';
+import { Public } from './decorators/public.decorator';
 import { LoginDto, RefreshTokenDto, RegisterDto } from './dto/auth.dto';
 
 @ApiTags('Auth')
+@Public()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}

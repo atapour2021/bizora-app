@@ -3,6 +3,7 @@ import { ApiProperty, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsString } from 'class-validator';
 import { Repository } from 'typeorm';
+import { AiGatewayService } from '../ai/ai-gateway.service';
 import { Customer } from '../customers/entities/customer.entity';
 import { Invoice } from '../invoices/entities/invoice.entity';
 import { Order } from '../orders/entities/order.entity';
@@ -63,7 +64,10 @@ export class RuleBasedAssistantProvider implements AssistantProvider {
 @ApiTags('Assistant')
 @Controller('assistant')
 export class AssistantController {
-  constructor(private readonly provider: RuleBasedAssistantProvider) {}
+  constructor(
+    private readonly provider: RuleBasedAssistantProvider,
+    private readonly aiGateway: AiGatewayService,
+  ) {}
 
   @Get('suggestions')
   suggestions(): string[] {
@@ -77,9 +81,13 @@ export class AssistantController {
   }
 
   @Post('chat')
-  async chat(@Body() dto: AssistantChatDto): Promise<{ reply: string }> {
-    const reply = await this.provider.respond(dto.message);
-    return { reply };
+  async chat(@Body() dto: AssistantChatDto): Promise<{ reply: string; provider: 'ai' | 'rule-based' }> {
+    const contextSummary = await this.provider.respond(dto.message);
+    return this.aiGateway.completeChat(
+      `شما دستیار هوشمند بیزورا هستید. پاسخ را به فارسی دقیق و کوتاه و فقط بر اساس این داده‌های واقعی بنویسید:\n${contextSummary}`,
+      dto.message,
+      async () => contextSummary,
+    );
   }
 }
 
