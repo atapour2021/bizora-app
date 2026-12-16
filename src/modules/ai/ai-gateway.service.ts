@@ -231,4 +231,48 @@ export class AiGatewayService {
       provider: 'fallback',
     };
   }
+
+  async generateVideo(
+    prompt: string,
+  ): Promise<{ videoUrl?: string; storyboard: string; provider: 'ai' | 'fallback' }> {
+    const apiKey = this.config.get<string>('AI_API_KEY', '');
+    const apiUrl = this.config.get<string>('AI_API_URL', '');
+    const model = this.config.get<string>('AI_VIDEO_MODEL', 'sora-2');
+    const timeoutMs = Number(this.config.get<string>('AI_PREVIEW_TIMEOUT_MS', '60000')) || 60000;
+
+    if (apiKey && apiUrl && apiKey !== 'your-api-key-here') {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(`${apiUrl.replace(/\/+$/, '')}/videos/generations`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({ model, prompt }),
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const data = (await response.json()) as { data?: Array<{ url?: string }> };
+          const url = data.data?.[0]?.url;
+          if (url) {
+            return { videoUrl: url, storyboard: prompt, provider: 'ai' };
+          }
+        }
+      } catch {
+        this.logger.warn('Video generation endpoint unavailable; returning AI storyboard script.');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const scriptResult = await this.completeChat(
+      'شما کارگردان تیزرهای تبلیغاتی هستید. یک سناریوی کوتاه ۳ صحنه‌ای (۱۵ ثانیه‌ای) به فارسی بنویسید.',
+      prompt,
+      async () =>
+        `صحنه ۱ (۰-۵ ثانیه): نمایش نمای نزدیک محصول با نورپردازی حرفه‌ای.\nصحنه ۲ (۵-۱۰ ثانیه): نمایش ویژگی‌های کلیدی و رضایت مشتری.\nصحنه ۳ (۱۰-۱۵ ثانیه): نمایش لوگو، قیمت و دعوت به اقدام (CTA).`,
+    );
+    return { storyboard: scriptResult.reply, provider: 'fallback' };
+  }
 }
