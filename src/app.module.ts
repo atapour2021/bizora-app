@@ -24,6 +24,7 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { ProductsModule } from './modules/products/products.module';
 import { QuotationsModule } from './modules/quotations/quotations.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { UploadsModule } from './modules/uploads/uploads.module';
 import { UsersModule } from './modules/users/users.module';
 import { WarehousesModule } from './modules/warehouses/warehouses.module';
 
@@ -49,6 +50,7 @@ import { WarehousesModule } from './modules/warehouses/warehouses.module';
     SettingsModule,
     NotificationsModule,
     AccountingModule,
+    UploadsModule,
   ],
   controllers: [AppController, HealthController],
   providers: [

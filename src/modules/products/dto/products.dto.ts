@@ -13,6 +13,7 @@ export class CreateProductDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) stockStore?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) stockOther?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() imageUrl?: string;
 }
 
 export class UpdateProductDto {
@@ -25,4 +26,5 @@ export class UpdateProductDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) minStock?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) stockCentral?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() imageUrl?: string;
 }
