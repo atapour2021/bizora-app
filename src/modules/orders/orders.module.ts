@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Module, Param, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateOrderDto, UpdateOrderDto, UpdateOrderStatusDto } from './dto/orders.dto';
 import { Order } from './entities/order.entity';
 import { OrdersService } from './orders.service';
@@ -34,6 +35,7 @@ export class OrdersController {
     return this.service.updateStatus(id, dto);
   }
 
+  @Roles('admin', 'manager')
   @Delete(':id')
   remove(@Param('id') id: string): Promise<{ deleted: boolean }> {
     return this.service.remove(id);

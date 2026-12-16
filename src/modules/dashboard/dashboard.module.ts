@@ -36,6 +36,10 @@ export class DashboardService {
       totalOrders: orders.length,
       totalCustomers: customers.length,
       inventoryValue,
+      salesSeries: activeOrders
+        .slice(0, 7)
+        .reverse()
+        .map((o) => ({ label: o.date, amount: Math.round(o.totalAmount / 1_000_000) })),
       recentOrders: orders.slice(0, 5),
       alertProducts: products.filter((p) => p.stockCentral + p.stockStore + p.stockOther <= p.minStock),
       topProducts: [...products].sort((a, b) => b.salesCount - a.salesCount).slice(0, 4),

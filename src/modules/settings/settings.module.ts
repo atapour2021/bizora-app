@@ -3,6 +3,7 @@ import { ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsBoolean, IsInt, IsOptional, IsString } from 'class-validator';
 import { Repository } from 'typeorm';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { BusinessProfile } from './entities/business-profile.entity';
 import { BusinessSetting } from './entities/business-setting.entity';
 
@@ -54,6 +55,7 @@ export class SettingsController {
   constructor(private readonly service: SettingsService) {}
 
   @Get() getAll() { return this.service.getAll(); }
+  @Roles('admin', 'manager')
   @Put() update(@Body() dto: UpdateSettingsDto) { return this.service.update(dto); }
 }
 

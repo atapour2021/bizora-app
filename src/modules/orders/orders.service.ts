@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { toJalaliDate } from '../../common/utils/jalali.util';
 import { calcOrderTotals } from '../../common/utils/money.util';
 import { Customer } from '../customers/entities/customer.entity';
 import { CreateOrderDto, UpdateOrderDto, UpdateOrderStatusDto } from './dto/orders.dto';
@@ -48,11 +49,12 @@ export class OrdersService {
         dto.shipping ?? 0,
       );
 
+      const orderDate = dto.date ?? toJalaliDate();
       const order = manager.create(Order, {
         orderNumber: `ORD-${Math.floor(4800 + Math.random() * 5000)}`,
         customerId: dto.customerId,
         customerName: dto.customerName,
-        date: dto.date ?? '۱۴۰۵/۰۹/۲۵',
+        date: orderDate,
         channel: dto.channel ?? 'website',
         orderStatus: 'pending_confirmation',
         paymentStatus: 'unpaid',
@@ -62,7 +64,7 @@ export class OrdersService {
         totalAmount,
         notes: dto.notes,
         items,
-        timeline: [{ status: 'ثبت سفارش', date: dto.date ?? '۱۴۰۵/۰۹/۲۵', note: 'سفارش جدید ثبت شد.' }],
+        timeline: [{ status: 'ثبت سفارش', date: orderDate, note: 'سفارش جدید ثبت شد.' }],
       });
 
       const saved = await manager.save(Order, order);

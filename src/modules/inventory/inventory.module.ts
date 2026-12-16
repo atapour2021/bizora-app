@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Module, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { Product } from '../products/entities/product.entity';
 import { AdjustStockDto } from './dto/inventory.dto';
 import { StockMovement } from './entities/stock-movement.entity';
@@ -15,6 +16,7 @@ export class InventoryController {
     return this.service.findMovements();
   }
 
+  @Roles('admin', 'manager')
   @Post('adjust')
   adjust(@Body() dto: AdjustStockDto): Promise<Product> {
     return this.service.adjustStock(dto);

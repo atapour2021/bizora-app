@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsString } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AiGatewayService } from '../ai/ai-gateway.service';
+import type { AiUsageStats } from '../ai/ai-gateway.service';
 import { Customer } from '../customers/entities/customer.entity';
 import { Invoice } from '../invoices/entities/invoice.entity';
 import { Order } from '../orders/entities/order.entity';
@@ -13,12 +14,29 @@ export class AssistantChatDto {
   @ApiProperty() @IsString() message!: string;
 }
 
-export interface AssistantProvider {
-  respond(message: string): Promise<string>;
+export interface PendingAssistantAction {
+  type: 'create_draft_quotation' | 'create_draft_order';
+  label: string;
+  payload: {
+    customerId: string;
+    customerName: string;
+    productId: string;
+    productName: string;
+    quantity: number;
+    unitPrice: number;
+    discountPercent: number;
+  };
+}
+
+export interface AssistantResponse {
+  reply: string;
+  provider: 'ai' | 'rule-based';
+  toolsUsed: string[];
+  pendingAction?: PendingAssistantAction;
 }
 
 @Injectable()
-export class RuleBasedAssistantProvider implements AssistantProvider {
+export class RuleBasedAssistantProvider {
   constructor(
     @InjectRepository(Order) private readonly ordersRepo: Repository<Order>,
     @InjectRepository(Product) private readonly productsRepo: Repository<Product>,
@@ -26,38 +44,118 @@ export class RuleBasedAssistantProvider implements AssistantProvider {
     @InjectRepository(Invoice) private readonly invoicesRepo: Repository<Invoice>,
   ) {}
 
-  async respond(message: string): Promise<string> {
+  async executeTools(message: string): Promise<{
+    context: string;
+    toolsUsed: string[];
+    pendingAction?: PendingAssistantAction;
+  }> {
     const q = message.toLowerCase();
+    const toolsUsed: string[] = [];
+
+    if (q.includes('پیش‌فاکتور') || q.includes('پیش فاکتور') || q.includes('quotation')) {
+      toolsUsed.push('propose_draft_quotation');
+      const customers = await this.customersRepo.find();
+      const products = await this.productsRepo.find();
+      const numMatch = message.match(/\d+/);
+      const quantity = numMatch ? Math.max(1, parseInt(numMatch[0], 10)) : 2;
+      const customer = customers[0];
+      const product = products[0];
+      if (customer && product) {
+        return {
+          toolsUsed,
+          context: `پیشنهاد پیش‌فاکتور برای ${customer.name} شامل ${quantity} عدد ${product.name} آماده تایید است.`,
+          pendingAction: {
+            type: 'create_draft_quotation',
+            label: `ثبت پیش‌فاکتور (${quantity} عدد ${product.name})`,
+            payload: {
+              customerId: customer.id,
+              customerName: customer.name,
+              productId: product.id,
+              productName: product.name,
+              quantity,
+              unitPrice: product.sellingPrice,
+              discountPercent: q.includes('تخفیف') ? 5 : 0,
+            },
+          },
+        };
+      }
+    }
+
+    if (q.includes('سفارش جدید') || q.includes('ثبت سفارش')) {
+      toolsUsed.push('propose_draft_order');
+      const customers = await this.customersRepo.find();
+      const products = await this.productsRepo.find();
+      const customer = customers[0];
+      const product = products[0];
+      if (customer && product) {
+        return {
+          toolsUsed,
+          context: `پیشنهاد ثبت سفارش جدید برای ${customer.name} (${product.name}) آماده تایید است.`,
+          pendingAction: {
+            type: 'create_draft_order',
+            label: `ثبت سفارش برای ${customer.name}`,
+            payload: {
+              customerId: customer.id,
+              customerName: customer.name,
+              productId: product.id,
+              productName: product.name,
+              quantity: 1,
+              unitPrice: product.sellingPrice,
+              discountPercent: 0,
+            },
+          },
+        };
+      }
+    }
 
     if (q.includes('موجودی') || q.includes('انبار') || q.includes('stock')) {
+      toolsUsed.push('get_low_stock_products');
       const products = await this.productsRepo.find();
       const low = products.filter((p) => p.stockCentral + p.stockStore + p.stockOther <= p.minStock);
-      if (low.length === 0) return 'تمام محصولات دارای موجودی کافی هستند.';
-      return `محصولات با کمبود موجودی (${low.length} مورد): ${low.map((p) => `${p.name} (موجودی: ${p.stockCentral + p.stockStore + p.stockOther})`).join('، ')}.`;
+      const context =
+        low.length === 0
+          ? 'تمام محصولات دارای موجودی کافی هستند.'
+          : `محصولات با کمبود موجودی (${low.length} مورد): ${low.map((p) => `${p.name} (موجودی: ${p.stockCentral + p.stockStore + p.stockOther})`).join('، ')}.`;
+      return { context, toolsUsed };
     }
 
     if (q.includes('فاکتور') || q.includes('پرداخت') || q.includes('invoice')) {
+      toolsUsed.push('get_unpaid_invoices');
       const unpaid = await this.invoicesRepo.find({ where: { paymentStatus: 'unpaid' } });
-      return unpaid.length === 0
-        ? 'در حال حاضر فاکتور پرداخت‌نشده‌ای وجود ندارد.'
-        : `تعداد ${unpaid.length} فاکتور پرداخت‌نشده ثبت شده است: ${unpaid.map((i) => i.invoiceNumber).join('، ')}.`;
+      const context =
+        unpaid.length === 0
+          ? 'در حال حاضر فاکتور پرداخت‌نشده‌ای وجود ندارد.'
+          : `تعداد ${unpaid.length} فاکتور پرداخت‌نشده ثبت شده است: ${unpaid.map((i) => i.invoiceNumber).join('، ')}.`;
+      return { context, toolsUsed };
     }
 
     if (q.includes('مشتری') || q.includes('customer')) {
+      toolsUsed.push('get_top_customers');
       const customers = await this.customersRepo.find({ order: { totalPurchases: 'DESC' } });
       const top = customers.slice(0, 3);
-      return `مشتریان برتر بر اساس مجموع خرید: ${top.map((c) => `${c.name} (${new Intl.NumberFormat('fa-IR').format(c.totalPurchases)} تومان)`).join('، ')}.`;
+      return {
+        toolsUsed,
+        context: `مشتریان برتر بر اساس مجموع خرید: ${top.map((c) => `${c.name} (${new Intl.NumberFormat('fa-IR').format(c.totalPurchases)} تومان)`).join('، ')}.`,
+      };
     }
 
     if (q.includes('پرفروش') || q.includes('محصول') || q.includes('سود') || q.includes('product')) {
+      toolsUsed.push('get_top_products');
       const products = await this.productsRepo.find({ order: { salesCount: 'DESC' } });
       const top = products.slice(0, 3);
-      return `پرفروش‌ترین محصولات: ${top.map((p) => `${p.name} (${p.salesCount} فروش)`).join('، ')}.`;
+      return {
+        toolsUsed,
+        context: `پرفروش‌ترین محصولات: ${top.map((p) => `${p.name} (${p.salesCount} فروش)`).join('، ')}.`,
+      };
     }
 
+    toolsUsed.push('get_sales_summary');
     const orders = await this.ordersRepo.find();
     const total = orders.filter((o) => o.orderStatus !== 'cancelled').reduce((s, o) => s + o.totalAmount, 0);
-    return `مجموع فروش ثبت‌شده در سیستم ${new Intl.NumberFormat('fa-IR').format(total)} تومان از ${orders.length} سفارش است.`;
+    return {
+      toolsUsed,
+      context: `مجموع فروش ثبت‌شده در سیستم ${new Intl.NumberFormat('fa-IR').format(total)} تومان از ${orders.length} سفارش است.`,
+    };
   }
 }
 
@@ -77,17 +175,29 @@ export class AssistantController {
       'کدام محصولات موجودی کمی دارند؟',
       'مشتریان برتر من چه کسانی هستند؟',
       'فاکتورهای پرداخت‌نشده را نمایش بده.',
+      'یک پیش‌فاکتور برای ۲ محصول ایجاد کن',
     ];
   }
 
+  @Get('usage')
+  usage(): AiUsageStats {
+    return this.aiGateway.getUsageStats();
+  }
+
   @Post('chat')
-  async chat(@Body() dto: AssistantChatDto): Promise<{ reply: string; provider: 'ai' | 'rule-based' }> {
-    const contextSummary = await this.provider.respond(dto.message);
-    return this.aiGateway.completeChat(
-      `شما دستیار هوشمند بیزورا هستید. پاسخ را به فارسی دقیق و کوتاه و فقط بر اساس این داده‌های واقعی بنویسید:\n${contextSummary}`,
+  async chat(@Body() dto: AssistantChatDto): Promise<AssistantResponse> {
+    const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message);
+    const result = await this.aiGateway.completeChat(
+      `شما دستیار هوشمند بیزورا هستید. پاسخ را به فارسی دقیق، کوتاه و فقط بر اساس این داده‌های واقعی بنویسید:\n${context}`,
       dto.message,
-      async () => contextSummary,
+      async () => context,
     );
+    return {
+      reply: result.reply,
+      provider: result.provider,
+      toolsUsed,
+      pendingAction,
+    };
   }
 }
 
