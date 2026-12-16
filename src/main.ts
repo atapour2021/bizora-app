@@ -15,8 +15,10 @@ async function bootstrap(): Promise<void> {
     .split(',')
     .map((o) => o.trim());
   app.enableCors({
-    origin: corsOrigins,
+    origin: config.get<string>('NODE_ENV') === 'production' ? corsOrigins : true,
     credentials: true,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   });
   app.useGlobalPipes(
     new ValidationPipe({
@@ -37,6 +39,7 @@ async function bootstrap(): Promise<void> {
   SwaggerModule.setup('api/docs', app, document);
 
   const port = config.get<number>('PORT', 3000);
-  await app.listen(port, '0.0.0.0');
+  const host = config.get<string>('HOST', '0.0.0.0');
+  await app.listen(port, host);
 }
 void bootstrap();
