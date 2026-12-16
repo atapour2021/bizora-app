@@ -10,8 +10,12 @@ async function bootstrap(): Promise<void> {
   const config = app.get(ConfigService);
 
   app.setGlobalPrefix('api/v1');
+  const corsOrigins = config
+    .get<string>('CORS_ORIGIN', 'http://localhost:4200,http://127.0.0.1:4200')
+    .split(',')
+    .map((o) => o.trim());
   app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN', 'http://localhost:4200'),
+    origin: corsOrigins,
     credentials: true,
   });
   app.useGlobalPipes(
@@ -33,6 +37,6 @@ async function bootstrap(): Promise<void> {
   SwaggerModule.setup('api/docs', app, document);
 
   const port = config.get<number>('PORT', 3000);
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 }
 void bootstrap();
