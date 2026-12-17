@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { SubscriptionsService } from '../subscriptions/subscriptions.module';
 import { CreateProductDto, UpdateProductDto } from './dto/products.dto';
 import { Product } from './entities/product.entity';
 import { ProductsService } from './products.service';
@@ -9,7 +10,10 @@ import { ProductsService } from './products.service';
 @ApiTags('Products')
 @Controller('products')
 export class ProductsController {
-  constructor(private readonly service: ProductsService) {}
+  constructor(
+    private readonly service: ProductsService,
+    private readonly subscriptions: SubscriptionsService,
+  ) {}
 
   @Get()
   findAll(@CurrentUser() user: CurrentUserData, @Query('search') search?: string): Promise<Product[]> {
@@ -22,7 +26,9 @@ export class ProductsController {
   }
 
   @Post()
-  create(@CurrentUser() user: CurrentUserData, @Body() dto: CreateProductDto): Promise<Product> {
+  async create(@CurrentUser() user: CurrentUserData, @Body() dto: CreateProductDto): Promise<Product> {
+    const existing = await this.service.findAll(user.orgId);
+    await this.subscriptions.assertCanCreateProduct(user.userId, user.role, existing.length);
     return this.service.create(dto, user.orgId);
   }
 

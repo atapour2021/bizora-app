@@ -108,9 +108,21 @@ export class SubscriptionsService implements OnModuleInit {
     return this.plansRepo.find({ order: { priceToman: 'ASC' } });
   }
 
+  private async resetUsageIfNewMonth(sub: UserSubscription): Promise<UserSubscription> {
+    const now = new Date();
+    const ps = sub.periodStart ? new Date(sub.periodStart) : null;
+    if (!ps || ps.getUTCFullYear() !== now.getUTCFullYear() || ps.getUTCMonth() !== now.getUTCMonth()) {
+      sub.tokensUsed = 0;
+      sub.imagesUsed = 0;
+      sub.periodStart = now;
+      return this.subsRepo.save(sub);
+    }
+    return sub;
+  }
+
   async getOrCreateSubscription(userId: string, role = 'customer'): Promise<UserSubscription> {
     const existing = await this.subsRepo.findOne({ where: { userId } });
-    if (existing) return existing;
+    if (existing) return this.resetUsageIfNewMonth(existing);
 
     const targetCode = role === 'admin' ? 'enterprise' : 'starter';
     const plan =
@@ -127,8 +139,41 @@ export class SubscriptionsService implements OnModuleInit {
         tokensUsed: 0,
         imagesUsed: 0,
         bonusTokens: 0,
+        periodStart: new Date(),
       }),
     );
+  }
+
+  async assertCanCreateProduct(userId: string, role: string, currentCount: number): Promise<void> {
+    if (role === 'admin') return;
+    const sub = await this.getOrCreateSubscription(userId, role);
+    if (sub.plan.maxProducts > 0 && currentCount >= sub.plan.maxProducts) {
+      throw new ForbiddenException(
+        `سقف مجاز محصولات پلن فعلی (${sub.plan.maxProducts} محصول) تکمیل شده است. لطفاً پلن خود را ارتقا دهید.`,
+      );
+    }
+  }
+
+  async assertCanCreateWarehouse(userId: string, role: string, currentCount: number): Promise<void> {
+    if (role === 'admin') return;
+    const sub = await this.getOrCreateSubscription(userId, role);
+    if (sub.plan.maxWarehouses > 0 && currentCount >= sub.plan.maxWarehouses) {
+      throw new ForbiddenException(
+        `سقف مجاز انبارهای پلن فعلی (${sub.plan.maxWarehouses} انبار) تکمیل شده است. لطفاً پلن خود را ارتقا دهید.`,
+      );
+    }
+  }
+
+  async assertCanUseFeature(
+    userId: string,
+    role: string,
+    feature: 'ocr' | 'contentStudio' | 'analytics' | 'accounting',
+  ): Promise<void> {
+    if (role === 'admin') return;
+    const sub = await this.getOrCreateSubscription(userId, role);
+    if (!sub.plan.features?.[feature]) {
+      throw new ForbiddenException('این قابلیت در پلن فعلی شما فعال نیست. لطفاً پلن خود را ارتقا دهید.');
+    }
   }
 
   async getMySubscriptionSummary(userId: string, role: string) {

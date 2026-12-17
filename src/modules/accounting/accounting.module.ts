@@ -9,6 +9,7 @@ import { AiGatewayService } from '../ai/ai-gateway.service';
 import { Invoice } from '../invoices/entities/invoice.entity';
 import { Order } from '../orders/entities/order.entity';
 import { Product } from '../products/entities/product.entity';
+import { SubscriptionsService } from '../subscriptions/subscriptions.module';
 
 export class OcrReceiptDto {
   @ApiProperty() @IsString() fileName!: string;
@@ -119,7 +120,7 @@ export class AccountingService {
       }));
 
     return {
-      pnl: { totalRevenue, cogs, totalDiscounts, grossProfit, netProfit: grossProfit - totalDiscounts },
+      pnl: { totalRevenue, cogs, totalDiscounts, grossProfit, netProfit: grossProfit },
       cashFlow: { cashInflow, receivables, inventoryAsset },
       accounts,
       journalEntries,
@@ -156,15 +157,20 @@ export class AccountingService {
 @ApiTags('Accounting')
 @Controller('accounting')
 export class AccountingController {
-  constructor(private readonly service: AccountingService) {}
+  constructor(
+    private readonly service: AccountingService,
+    private readonly subscriptions: SubscriptionsService,
+  ) {}
 
   @Get('overview')
-  getOverview(@CurrentUser() user: CurrentUserData) {
+  async getOverview(@CurrentUser() user: CurrentUserData) {
+    await this.subscriptions.assertCanUseFeature(user.userId, user.role, 'accounting');
     return this.service.getOverview(user.orgId);
   }
 
   @Post('ocr')
-  ocrReceipt(@Body() dto: OcrReceiptDto) {
+  async ocrReceipt(@CurrentUser() user: CurrentUserData, @Body() dto: OcrReceiptDto) {
+    await this.subscriptions.assertCanUseFeature(user.userId, user.role, 'ocr');
     return this.service.extractReceiptOcr(dto);
   }
 }

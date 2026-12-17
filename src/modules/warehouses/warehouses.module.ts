@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsInt, IsString, Max, Min } from 'class-validator';
 import { Repository } from 'typeorm';
 import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
+import { SubscriptionsService } from '../subscriptions/subscriptions.module';
 import { Warehouse } from './entities/warehouse.entity';
 
 export class CreateWarehouseDto {
@@ -33,7 +34,10 @@ export class WarehousesService {
 @ApiTags('Warehouses')
 @Controller('warehouses')
 export class WarehousesController {
-  constructor(private readonly service: WarehousesService) {}
+  constructor(
+    private readonly service: WarehousesService,
+    private readonly subscriptions: SubscriptionsService,
+  ) {}
 
   @Get()
   findAll(@CurrentUser() user: CurrentUserData): Promise<Warehouse[]> {
@@ -41,7 +45,9 @@ export class WarehousesController {
   }
 
   @Post()
-  create(@CurrentUser() user: CurrentUserData, @Body() dto: CreateWarehouseDto): Promise<Warehouse> {
+  async create(@CurrentUser() user: CurrentUserData, @Body() dto: CreateWarehouseDto): Promise<Warehouse> {
+    const existing = await this.service.findAll(user.orgId);
+    await this.subscriptions.assertCanCreateWarehouse(user.userId, user.role, existing.length);
     return this.service.create(dto, user.orgId);
   }
 }

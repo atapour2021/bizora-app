@@ -65,6 +65,39 @@ export class RuleBasedAssistantProvider {
     @InjectRepository(Invoice) private readonly invoicesRepo: Repository<Invoice>,
   ) {}
 
+  private normalizeFa(text: string): string {
+    return text
+      .replace(/ي/g, 'ی')
+      .replace(/ك/g, 'ک')
+      .replace(/\u200c/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  private matchEntities(
+    message: string,
+    customers: Customer[],
+    products: Product[],
+  ): { customer?: Customer; product?: Product; note: string } {
+    const norm = this.normalizeFa(message);
+    const matchedCust = customers.find(
+      (c) => norm.includes(this.normalizeFa(c.name)) || (c.company && norm.includes(this.normalizeFa(c.company))),
+    );
+    const matchedProd = products.find(
+      (p) =>
+        norm.includes(this.normalizeFa(p.name)) ||
+        norm.includes(this.normalizeFa(p.sku)) ||
+        norm.includes(this.normalizeFa(p.category)),
+    );
+    const customer = matchedCust ?? customers[0];
+    const product = matchedProd ?? products[0];
+    const notes: string[] = [];
+    if (!matchedCust && customer) notes.push(`مشتری «${customer.name}» به صورت پیش‌فرض انتخاب شد`);
+    if (!matchedProd && product) notes.push(`محصول «${product.name}» به صورت پیش‌فرض انتخاب شد`);
+    return { customer, product, note: notes.length ? ` (${notes.join('؛ ')})` : '' };
+  }
+
   async executeTools(message: string, orgId: string): Promise<{
     context: string;
     toolsUsed: string[];
@@ -79,12 +112,11 @@ export class RuleBasedAssistantProvider {
       const products = await this.productsRepo.find({ where: { orgId } });
       const numMatch = message.match(/\d+/);
       const quantity = numMatch ? Math.max(1, parseInt(numMatch[0], 10)) : 2;
-      const customer = customers[0];
-      const product = products[0];
+      const { customer, product, note } = this.matchEntities(message, customers, products);
       if (customer && product) {
         return {
           toolsUsed,
-          context: `پیشنهاد پیش‌فاکتور برای ${customer.name} شامل ${quantity} عدد ${product.name} آماده تایید است.`,
+          context: `پیشنهاد پیش‌فاکتور برای ${customer.name} شامل ${quantity} عدد ${product.name} آماده تایید است.${note}`,
           pendingAction: {
             type: 'create_draft_quotation',
             label: `ثبت پیش‌فاکتور (${quantity} عدد ${product.name})`,
@@ -106,12 +138,13 @@ export class RuleBasedAssistantProvider {
       toolsUsed.push('propose_draft_order');
       const customers = await this.customersRepo.find({ where: { orgId } });
       const products = await this.productsRepo.find({ where: { orgId } });
-      const customer = customers[0];
-      const product = products[0];
+      const numMatch = message.match(/\d+/);
+      const quantity = numMatch ? Math.max(1, parseInt(numMatch[0], 10)) : 1;
+      const { customer, product, note } = this.matchEntities(message, customers, products);
       if (customer && product) {
         return {
           toolsUsed,
-          context: `پیشنهاد ثبت سفارش جدید برای ${customer.name} (${product.name}) آماده تایید است.`,
+          context: `پیشنهاد ثبت سفارش جدید برای ${customer.name} (${quantity} عدد ${product.name}) آماده تایید است.${note}`,
           pendingAction: {
             type: 'create_draft_order',
             label: `ثبت سفارش برای ${customer.name}`,
@@ -120,7 +153,7 @@ export class RuleBasedAssistantProvider {
               customerName: customer.name,
               productId: product.id,
               productName: product.name,
-              quantity: 1,
+              quantity,
               unitPrice: product.sellingPrice,
               discountPercent: 0,
             },
