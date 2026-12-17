@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
@@ -23,6 +24,10 @@ export class User {
 
   @Column({ nullable: true })
   businessName?: string;
+
+  @Index()
+  @Column({ nullable: true })
+  organizationId?: string;
 
   @Column({ select: false })
   passwordHash!: string;

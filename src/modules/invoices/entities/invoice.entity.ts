@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
@@ -17,9 +18,14 @@ export class Invoice {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Column({ unique: true })
+  @Index()
+  @Column({ nullable: true })
+  orgId?: string;
+
+  @Column()
   invoiceNumber!: string;
 
+  @Index()
   @Column({ nullable: true })
   orderId?: string;
 

@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, Injectable, Module, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Injectable, Module, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsIn, IsOptional, IsString } from 'class-validator';
 import { Repository } from 'typeorm';
+import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { Product } from '../products/entities/product.entity';
 import { SubscriptionsService } from '../subscriptions/subscriptions.module';
@@ -37,6 +38,11 @@ export class GenerateBundleDto {
   @ApiPropertyOptional() @IsOptional() @IsString() tone?: string;
 }
 
+export class UpdateContentDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() title?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() body?: string;
+}
+
 @Injectable()
 export class ContentStudioService {
   constructor(
@@ -45,13 +51,13 @@ export class ContentStudioService {
     private readonly aiGateway: AiGatewayService,
   ) {}
 
-  findHistory(): Promise<ContentRecord[]> {
-    return this.repo.find({ order: { createdAt: 'DESC' } });
+  findHistory(orgId: string): Promise<ContentRecord[]> {
+    return this.repo.find({ where: { orgId }, order: { createdAt: 'DESC' } });
   }
 
-  async generate(dto: GenerateContentDto): Promise<ContentRecord> {
+  async generate(dto: GenerateContentDto, orgId: string): Promise<ContentRecord> {
     const product = dto.productId
-      ? await this.productsRepo.findOne({ where: { id: dto.productId } })
+      ? await this.productsRepo.findOne({ where: { id: dto.productId, orgId } })
       : null;
 
     const subject = product ? product.name : (dto.topic || 'محصول فروشگاه');
@@ -90,6 +96,7 @@ export class ContentStudioService {
     );
 
     const record = this.repo.create({
+      orgId,
       type: dto.type,
       topic: subject,
       tone: dto.tone,
@@ -101,9 +108,9 @@ export class ContentStudioService {
     return this.repo.save(record);
   }
 
-  async generateImage(dto: GenerateImageDto) {
+  async generateImage(dto: GenerateImageDto, orgId: string) {
     const product = dto.productId
-      ? await this.productsRepo.findOne({ where: { id: dto.productId } })
+      ? await this.productsRepo.findOne({ where: { id: dto.productId, orgId } })
       : null;
 
     const finalPrompt = product
@@ -113,7 +120,7 @@ export class ContentStudioService {
     return this.aiGateway.generateImage(finalPrompt);
   }
 
-  async generateBundle(dto: GenerateBundleDto) {
+  async generateBundle(dto: GenerateBundleDto, orgId: string) {
     const channel = dto.platform || 'اینستاگرام';
     const tone = dto.tone || 'حرفه‌ای و صمیمی';
     let record: ContentRecord | undefined;
@@ -122,21 +129,27 @@ export class ContentStudioService {
     let videoStoryboard: string | undefined;
 
     if (dto.mode === 'text' || dto.mode === 'text_image') {
-      record = await this.generate({
-        type: channel,
-        productId: dto.productId,
-        topic: dto.topic,
-        tone,
-        campaignGoal: dto.campaignGoal,
-        additionalInstructions: dto.description,
-      });
+      record = await this.generate(
+        {
+          type: channel,
+          productId: dto.productId,
+          topic: dto.topic,
+          tone,
+          campaignGoal: dto.campaignGoal,
+          additionalInstructions: dto.description,
+        },
+        orgId,
+      );
     }
 
     if (dto.mode === 'image' || dto.mode === 'text_image') {
-      const img = await this.generateImage({
-        productId: dto.productId,
-        prompt: dto.topic || dto.description,
-      });
+      const img = await this.generateImage(
+        {
+          productId: dto.productId,
+          prompt: dto.topic || dto.description,
+        },
+        orgId,
+      );
       imageUrl = img.imageUrl;
     }
 
@@ -151,8 +164,17 @@ export class ContentStudioService {
     return { record, imageUrl, videoUrl, videoStoryboard };
   }
 
-  async remove(id: string): Promise<{ deleted: boolean }> {
-    await this.repo.delete({ id });
+  async update(id: string, dto: UpdateContentDto, orgId: string): Promise<ContentRecord> {
+    const record = await this.repo.findOne({ where: { id, orgId } });
+    if (!record) throw new NotFoundException('محتوا یافت نشد.');
+    if (dto.title !== undefined) record.title = dto.title;
+    if (dto.body !== undefined) record.body = dto.body;
+    return this.repo.save(record);
+  }
+
+  async remove(id: string, orgId: string): Promise<{ deleted: boolean }> {
+    const res = await this.repo.delete({ id, orgId });
+    if (!res.affected) throw new NotFoundException('محتوا یافت نشد.');
     return { deleted: true };
   }
 }
@@ -165,34 +187,43 @@ export class ContentStudioController {
     private readonly subscriptions: SubscriptionsService,
   ) {}
 
-  @Get('history') findHistory(): Promise<ContentRecord[]> { return this.service.findHistory(); }
+  @Get('history') findHistory(@CurrentUser() user: CurrentUserData): Promise<ContentRecord[]> {
+    return this.service.findHistory(user.orgId);
+  }
 
   @Post('generate')
-  async generate(@Req() req: { user: { sub: string; role: string } }, @Body() dto: GenerateContentDto): Promise<ContentRecord> {
-    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, false);
-    const res = await this.service.generate(dto);
-    await this.subscriptions.recordUsage(req.user.sub, req.user.role, 'content_studio', 'ai', 350, false);
+  async generate(@CurrentUser() user: CurrentUserData, @Body() dto: GenerateContentDto): Promise<ContentRecord> {
+    await this.subscriptions.assertCanUseAi(user.userId, user.role, false);
+    const res = await this.service.generate(dto, user.orgId);
+    await this.subscriptions.recordUsage(user.userId, user.role, 'content_studio', 'ai', 350, false);
     return res;
   }
 
   @Post('generate-image')
-  async generateImage(@Req() req: { user: { sub: string; role: string } }, @Body() dto: GenerateImageDto) {
-    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, true);
-    const res = await this.service.generateImage(dto);
-    await this.subscriptions.recordUsage(req.user.sub, req.user.role, 'content_studio', res.provider, 800, true);
+  async generateImage(@CurrentUser() user: CurrentUserData, @Body() dto: GenerateImageDto) {
+    await this.subscriptions.assertCanUseAi(user.userId, user.role, true);
+    const res = await this.service.generateImage(dto, user.orgId);
+    await this.subscriptions.recordUsage(user.userId, user.role, 'content_studio', res.provider, 800, true);
     return res;
   }
 
   @Post('generate-bundle')
-  async generateBundle(@Req() req: { user: { sub: string; role: string } }, @Body() dto: GenerateBundleDto) {
+  async generateBundle(@CurrentUser() user: CurrentUserData, @Body() dto: GenerateBundleDto) {
     const isImage = dto.mode === 'image' || dto.mode === 'text_image';
-    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, isImage);
-    const res = await this.service.generateBundle(dto);
-    await this.subscriptions.recordUsage(req.user.sub, req.user.role, 'content_studio', 'ai', isImage ? 900 : 350, isImage);
+    await this.subscriptions.assertCanUseAi(user.userId, user.role, isImage);
+    const res = await this.service.generateBundle(dto, user.orgId);
+    await this.subscriptions.recordUsage(user.userId, user.role, 'content_studio', 'ai', isImage ? 900 : 350, isImage);
     return res;
   }
 
-  @Delete(':id') remove(@Param('id') id: string): Promise<{ deleted: boolean }> { return this.service.remove(id); }
+  @Patch(':id')
+  update(@CurrentUser() user: CurrentUserData, @Param('id') id: string, @Body() dto: UpdateContentDto): Promise<ContentRecord> {
+    return this.service.update(id, dto, user.orgId);
+  }
+
+  @Delete(':id') remove(@CurrentUser() user: CurrentUserData, @Param('id') id: string): Promise<{ deleted: boolean }> {
+    return this.service.remove(id, user.orgId);
+  }
 }
 
 @Module({

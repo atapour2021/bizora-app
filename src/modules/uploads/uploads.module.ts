@@ -12,6 +12,13 @@ import { mkdirSync } from 'fs';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
 
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
 const UPLOAD_DIR = 'uploads';
 mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -32,7 +39,8 @@ export class UploadsController {
         destination: UPLOAD_DIR,
         filename: (_req, file, cb) => {
           const unique = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-          cb(null, `${unique}${extname(file.originalname || '.png')}`);
+          const ext = MIME_TO_EXT[file.mimetype] || '.png';
+          cb(null, `${unique}${ext}`);
         },
       }),
       limits: { fileSize: 5 * 1024 * 1024 },

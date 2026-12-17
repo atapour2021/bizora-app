@@ -53,6 +53,9 @@ export class UsersService {
       role,
     });
     const saved = await this.usersRepo.save(user);
+    if (!saved.organizationId) {
+      await this.usersRepo.update(saved.id, { organizationId: saved.id });
+    }
     return (await this.findById(saved.id))!;
   }
 }

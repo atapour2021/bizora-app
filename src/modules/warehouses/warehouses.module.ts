@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Injectable, Module, Post } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, Injectable, Module, Post } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsInt, IsString, Max, Min } from 'class-validator';
 import { Repository } from 'typeorm';
+import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { Warehouse } from './entities/warehouse.entity';
 
 export class CreateWarehouseDto {
@@ -18,12 +19,14 @@ export class WarehousesService {
     @InjectRepository(Warehouse) private readonly repo: Repository<Warehouse>,
   ) {}
 
-  findAll(): Promise<Warehouse[]> {
-    return this.repo.find({ order: { createdAt: 'ASC' } });
+  findAll(orgId: string): Promise<Warehouse[]> {
+    return this.repo.find({ where: { orgId }, order: { createdAt: 'ASC' } });
   }
 
-  create(dto: CreateWarehouseDto): Promise<Warehouse> {
-    return this.repo.save(this.repo.create(dto));
+  async create(dto: CreateWarehouseDto, orgId: string): Promise<Warehouse> {
+    const existing = await this.repo.findOne({ where: { name: dto.name, orgId } });
+    if (existing) throw new ConflictException('انباری با این نام قبلاً ثبت شده است.');
+    return this.repo.save(this.repo.create({ ...dto, orgId }));
   }
 }
 
@@ -33,13 +36,13 @@ export class WarehousesController {
   constructor(private readonly service: WarehousesService) {}
 
   @Get()
-  findAll(): Promise<Warehouse[]> {
-    return this.service.findAll();
+  findAll(@CurrentUser() user: CurrentUserData): Promise<Warehouse[]> {
+    return this.service.findAll(user.orgId);
   }
 
   @Post()
-  create(@Body() dto: CreateWarehouseDto): Promise<Warehouse> {
-    return this.service.create(dto);
+  create(@CurrentUser() user: CurrentUserData, @Body() dto: CreateWarehouseDto): Promise<Warehouse> {
+    return this.service.create(dto, user.orgId);
   }
 }
 

@@ -379,7 +379,7 @@ export class SubscriptionsService implements OnModuleInit {
 }
 
 interface AuthRequest {
-  user: { sub: string; role: string };
+  user: { userId?: string; sub: string; role: string };
 }
 
 @ApiTags('Subscriptions')
@@ -394,17 +394,17 @@ export class SubscriptionsController {
 
   @Get('me')
   getMe(@Req() req: AuthRequest) {
-    return this.service.getMySubscriptionSummary(req.user.sub, req.user.role);
+    return this.service.getMySubscriptionSummary(req.user.userId ?? req.user.sub, req.user.role);
   }
 
   @Post('upgrade')
   upgrade(@Req() req: AuthRequest, @Body() dto: UpgradePlanDto) {
-    return this.service.upgradePlan(req.user.sub, req.user.role, dto.planCode);
+    return this.service.upgradePlan(req.user.userId ?? req.user.sub, req.user.role, dto.planCode);
   }
 
   @Post('recharge')
   recharge(@Req() req: AuthRequest, @Body() dto: RechargeTokensDto) {
-    return this.service.rechargeTokens(req.user.sub, req.user.role, dto.tokens);
+    return this.service.rechargeTokens(req.user.userId ?? req.user.sub, req.user.role, dto.tokens);
   }
 
   @Roles('admin')
@@ -427,12 +427,17 @@ export class SubscriptionsController {
 
   @Get('wallet/me')
   getMyWallet(@Req() req: AuthRequest) {
-    return this.service.getMyWallet(req.user.sub);
+    return this.service.getMyWallet(req.user.userId ?? req.user.sub);
   }
 
   @Post('wallet/charge')
   chargeMyWallet(@Req() req: AuthRequest, @Body() dto: ChargeWalletDto) {
-    return this.service.chargeMyWallet(req.user.sub, dto.amountToman, dto.description);
+    const isProd = process.env.NODE_ENV === 'production';
+    const allowManual = process.env.ALLOW_MANUAL_WALLET_CHARGE === 'true';
+    if (isProd || !allowManual) {
+      throw new ForbiddenException('شارژ مستقیم کیف پول غیرفعال است. لطفاً با مدیر سیستم تماس بگیرید.');
+    }
+    return this.service.chargeMyWallet(req.user.userId ?? req.user.sub, dto.amountToman, dto.description);
   }
 
   @Roles('admin')

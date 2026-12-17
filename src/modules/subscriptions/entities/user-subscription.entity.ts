@@ -24,6 +24,9 @@ export class UserSubscription {
   @Column({ type: 'integer', default: 0 })
   bonusTokens!: number;
 
+  @Column({ type: 'datetime', nullable: true })
+  periodStart?: Date;
+
   @CreateDateColumn()
   createdAt!: Date;
 

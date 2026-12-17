@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Module, Param, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateOrderDto, UpdateOrderDto, UpdateOrderStatusDto } from './dto/orders.dto';
 import { Order } from './entities/order.entity';
@@ -11,34 +12,42 @@ export class OrdersController {
   constructor(private readonly service: OrdersService) {}
 
   @Get()
-  findAll(): Promise<Order[]> {
-    return this.service.findAll();
+  findAll(@CurrentUser() user: CurrentUserData): Promise<Order[]> {
+    return this.service.findAll(user.orgId);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string): Promise<Order> {
-    return this.service.findOne(id);
+  findOne(@CurrentUser() user: CurrentUserData, @Param('id') id: string): Promise<Order> {
+    return this.service.findOne(id, user.orgId);
   }
 
   @Post()
-  create(@Body() dto: CreateOrderDto): Promise<Order> {
-    return this.service.create(dto);
+  create(@CurrentUser() user: CurrentUserData, @Body() dto: CreateOrderDto): Promise<Order> {
+    return this.service.create(dto, user.orgId);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateOrderDto): Promise<Order> {
-    return this.service.update(id, dto);
+  update(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id') id: string,
+    @Body() dto: UpdateOrderDto,
+  ): Promise<Order> {
+    return this.service.update(id, dto, user.orgId);
   }
 
   @Patch(':id/status')
-  updateStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto): Promise<Order> {
-    return this.service.updateStatus(id, dto);
+  updateStatus(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id') id: string,
+    @Body() dto: UpdateOrderStatusDto,
+  ): Promise<Order> {
+    return this.service.updateStatus(id, dto, user.orgId);
   }
 
   @Roles('admin', 'manager')
   @Delete(':id')
-  remove(@Param('id') id: string): Promise<{ deleted: boolean }> {
-    return this.service.remove(id);
+  remove(@CurrentUser() user: CurrentUserData, @Param('id') id: string): Promise<{ deleted: boolean }> {
+    return this.service.remove(id, user.orgId);
   }
 }
 

@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
@@ -15,10 +16,14 @@ export class Product {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Index()
+  @Column({ nullable: true })
+  orgId?: string;
+
   @Column()
   name!: string;
 
-  @Column({ unique: true })
+  @Column()
   sku!: string;
 
   @Column({ default: 'عمومی' })

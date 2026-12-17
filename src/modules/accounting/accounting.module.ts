@@ -3,6 +3,7 @@ import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsOptional, IsString } from 'class-validator';
 import { Repository } from 'typeorm';
+import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { toJalaliDate } from '../../common/utils/jalali.util';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { Invoice } from '../invoices/entities/invoice.entity';
@@ -40,11 +41,11 @@ export class AccountingService {
     private readonly aiGateway: AiGatewayService,
   ) {}
 
-  async getOverview() {
+  async getOverview(orgId: string) {
     const [orders, invoices, products] = await Promise.all([
-      this.ordersRepo.find({ order: { createdAt: 'DESC' } }),
-      this.invoicesRepo.find({ order: { createdAt: 'DESC' } }),
-      this.productsRepo.find(),
+      this.ordersRepo.find({ where: { orgId }, order: { createdAt: 'DESC' } }),
+      this.invoicesRepo.find({ where: { orgId }, order: { createdAt: 'DESC' } }),
+      this.productsRepo.find({ where: { orgId } }),
     ]);
 
     const activeOrders = orders.filter((o) => o.orderStatus !== 'cancelled');
@@ -158,8 +159,8 @@ export class AccountingController {
   constructor(private readonly service: AccountingService) {}
 
   @Get('overview')
-  getOverview() {
-    return this.service.getOverview();
+  getOverview(@CurrentUser() user: CurrentUserData) {
+    return this.service.getOverview(user.orgId);
   }
 
   @Post('ocr')

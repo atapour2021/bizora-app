@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
 import { Repository } from 'typeorm';
@@ -21,6 +22,7 @@ export class SeedService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SeedService.name);
 
   constructor(
+    private readonly configService: ConfigService,
     private readonly usersService: UsersService,
     @InjectRepository(Customer) private readonly customersRepo: Repository<Customer>,
     @InjectRepository(ProductCategory) private readonly categoriesRepo: Repository<ProductCategory>,
@@ -37,12 +39,67 @@ export class SeedService implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    await this.seedBootstrapAdmin();
+
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+    const seedDemo = this.configService.get<string>('SEED_DEMO') === 'true';
+    if (isProd && !seedDemo) {
+      return;
+    }
+
     await this.seedUsers();
+    await this.backfillOrgIds();
     await this.seedSettings();
     await this.seedCustomers();
     await this.seedProductsAndWarehouses();
     await this.seedOrdersQuotationsInvoices();
     await this.seedNotifications();
+  }
+
+  private async seedBootstrapAdmin(): Promise<void> {
+    const email = this.configService.get<string>('ADMIN_EMAIL')?.trim();
+    const password = this.configService.get<string>('ADMIN_PASSWORD');
+    if (!email || !password) return;
+
+    const existing = await this.usersService.findByEmailWithPassword(email);
+    if (!existing) {
+      const hash = await bcrypt.hash(password, 10);
+      await this.usersService.createUser({
+        fullName: 'مدیر سیستم',
+        email,
+        passwordHash: hash,
+        businessName: 'Bizora',
+        roleName: 'admin',
+      });
+      this.logger.log(`Seeded bootstrap admin user: ${email}`);
+    }
+  }
+
+  private async backfillOrgIds(): Promise<void> {
+    const admin = await this.usersService.findByEmailWithPassword('sara@bizora.ai');
+    if (!admin) return;
+    const orgId = admin.organizationId || admin.id;
+    const repos = [
+      this.customersRepo,
+      this.productsRepo,
+      this.warehousesRepo,
+      this.movementsRepo,
+      this.ordersRepo,
+      this.quotationsRepo,
+      this.invoicesRepo,
+      this.notificationsRepo,
+      this.notifPrefRepo,
+      this.profileRepo,
+      this.settingsRepo,
+    ];
+    for (const repo of repos) {
+      await repo
+        .createQueryBuilder()
+        .update()
+        .set({ orgId } as never)
+        .where('orgId IS NULL')
+        .execute();
+    }
   }
 
   private async seedUsers(): Promise<void> {

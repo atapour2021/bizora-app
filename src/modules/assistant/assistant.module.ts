@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Injectable, Module, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Module, Post, Res } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Type } from 'class-transformer';
 import { IsArray, IsIn, IsOptional, IsString, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import { Repository } from 'typeorm';
+import { CurrentUser, type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import type { AiChatMessage, AiUsageStats } from '../ai/ai-gateway.service';
 import { Customer } from '../customers/entities/customer.entity';
@@ -64,7 +65,7 @@ export class RuleBasedAssistantProvider {
     @InjectRepository(Invoice) private readonly invoicesRepo: Repository<Invoice>,
   ) {}
 
-  async executeTools(message: string): Promise<{
+  async executeTools(message: string, orgId: string): Promise<{
     context: string;
     toolsUsed: string[];
     pendingAction?: PendingAssistantAction;
@@ -74,8 +75,8 @@ export class RuleBasedAssistantProvider {
 
     if (q.includes('پیش‌فاکتور') || q.includes('پیش فاکتور') || q.includes('quotation')) {
       toolsUsed.push('propose_draft_quotation');
-      const customers = await this.customersRepo.find();
-      const products = await this.productsRepo.find();
+      const customers = await this.customersRepo.find({ where: { orgId } });
+      const products = await this.productsRepo.find({ where: { orgId } });
       const numMatch = message.match(/\d+/);
       const quantity = numMatch ? Math.max(1, parseInt(numMatch[0], 10)) : 2;
       const customer = customers[0];
@@ -103,8 +104,8 @@ export class RuleBasedAssistantProvider {
 
     if (q.includes('سفارش جدید') || q.includes('ثبت سفارش')) {
       toolsUsed.push('propose_draft_order');
-      const customers = await this.customersRepo.find();
-      const products = await this.productsRepo.find();
+      const customers = await this.customersRepo.find({ where: { orgId } });
+      const products = await this.productsRepo.find({ where: { orgId } });
       const customer = customers[0];
       const product = products[0];
       if (customer && product) {
@@ -130,7 +131,7 @@ export class RuleBasedAssistantProvider {
 
     if (q.includes('موجودی') || q.includes('انبار') || q.includes('stock')) {
       toolsUsed.push('get_low_stock_products');
-      const products = await this.productsRepo.find();
+      const products = await this.productsRepo.find({ where: { orgId } });
       const low = products.filter((p) => p.stockCentral + p.stockStore + p.stockOther <= p.minStock);
       const context =
         low.length === 0
@@ -141,7 +142,7 @@ export class RuleBasedAssistantProvider {
 
     if (q.includes('فاکتور') || q.includes('پرداخت') || q.includes('invoice')) {
       toolsUsed.push('get_unpaid_invoices');
-      const unpaid = await this.invoicesRepo.find({ where: { paymentStatus: 'unpaid' } });
+      const unpaid = await this.invoicesRepo.find({ where: { orgId, paymentStatus: 'unpaid' } });
       const context =
         unpaid.length === 0
           ? 'در حال حاضر فاکتور پرداخت‌نشده‌ای وجود ندارد.'
@@ -151,7 +152,7 @@ export class RuleBasedAssistantProvider {
 
     if (q.includes('مشتری') || q.includes('customer')) {
       toolsUsed.push('get_top_customers');
-      const customers = await this.customersRepo.find({ order: { totalPurchases: 'DESC' } });
+      const customers = await this.customersRepo.find({ where: { orgId }, order: { totalPurchases: 'DESC' } });
       const top = customers.slice(0, 3);
       return {
         toolsUsed,
@@ -161,7 +162,7 @@ export class RuleBasedAssistantProvider {
 
     if (q.includes('پرفروش') || q.includes('محصول') || q.includes('سود') || q.includes('product')) {
       toolsUsed.push('get_top_products');
-      const products = await this.productsRepo.find({ order: { salesCount: 'DESC' } });
+      const products = await this.productsRepo.find({ where: { orgId }, order: { salesCount: 'DESC' } });
       const top = products.slice(0, 3);
       return {
         toolsUsed,
@@ -170,7 +171,7 @@ export class RuleBasedAssistantProvider {
     }
 
     toolsUsed.push('get_sales_summary');
-    const orders = await this.ordersRepo.find();
+    const orders = await this.ordersRepo.find({ where: { orgId } });
     const total = orders.filter((o) => o.orderStatus !== 'cancelled').reduce((s, o) => s + o.totalAmount, 0);
     return {
       toolsUsed,
@@ -207,19 +208,19 @@ export class AssistantController {
 
   @Post('chat')
   async chat(
-    @Req() req: { user: { sub: string; role: string } },
+    @CurrentUser() user: CurrentUserData,
     @Body() dto: AssistantChatDto,
   ): Promise<AssistantResponse> {
-    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, false);
-    const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message);
+    await this.subscriptions.assertCanUseAi(user.userId, user.role, false);
+    const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message, user.orgId);
     const result = await this.aiGateway.completeChat(
       `شما دستیار هوشمند بیزورا هستید. پاسخ را به فارسی دقیق، کوتاه و فقط بر اساس این داده‌های واقعی بنویسید:\n${context}`,
       dto.message,
       async () => context,
     );
     await this.subscriptions.recordUsage(
-      req.user.sub,
-      req.user.role,
+      user.userId,
+      user.role,
       'assistant',
       result.provider,
       Math.max(120, Math.round((dto.message.length + result.reply.length) / 3)),
@@ -235,11 +236,11 @@ export class AssistantController {
 
   @Post('stream')
   async stream(
-    @Req() req: { user: { sub: string; role: string } },
+    @CurrentUser() user: CurrentUserData,
     @Body() dto: AssistantChatDto,
     @Res() res: Response,
   ): Promise<void> {
-    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, false);
+    await this.subscriptions.assertCanUseAi(user.userId, user.role, false);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -249,7 +250,7 @@ export class AssistantController {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
-    const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message);
+    const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message, user.orgId);
     writeEvent('meta', { toolsUsed, pendingAction });
 
     const trimmedHistory: AiChatMessage[] = (dto.history ?? [])
@@ -272,8 +273,8 @@ export class AssistantController {
     );
 
     await this.subscriptions.recordUsage(
-      req.user.sub,
-      req.user.role,
+      user.userId,
+      user.role,
       'assistant',
       result.provider,
       Math.max(120, Math.round((dto.message.length + result.fullText.length) / 3)),

@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, NotImplementedException, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AuthResponse, AuthService } from './auth.service';
 import { Public } from './decorators/public.decorator';
@@ -28,5 +28,16 @@ export class AuthController {
   @Post('logout')
   logout(@Body() dto: RefreshTokenDto): Promise<{ success: boolean }> {
     return this.authService.logout(dto.refreshToken);
+  }
+
+  @Post('forgot-password')
+  forgotPassword(): never {
+    const hasMailer = Boolean(process.env.SMTP_HOST || process.env.RESEND_API_KEY);
+    if (!hasMailer) {
+      throw new NotImplementedException(
+        'سرویس ارسال ایمیل بازیابی رمز عبور در این نسخه پیکربندی نشده است. لطفاً با مدیر سیستم تماس بگیرید.',
+      );
+    }
+    throw new NotImplementedException('ارسال ایمیل بازیابی رمز عبور هنوز فعال نشده است.');
   }
 }

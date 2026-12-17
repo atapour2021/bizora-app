@@ -15,16 +15,16 @@ export class InventoryService {
     @InjectRepository(BusinessSetting) private readonly settingsRepo: Repository<BusinessSetting>,
   ) {}
 
-  findMovements(): Promise<StockMovement[]> {
-    return this.movementsRepo.find({ order: { createdAt: 'DESC' } });
+  findMovements(orgId: string): Promise<StockMovement[]> {
+    return this.movementsRepo.find({ where: { orgId }, order: { createdAt: 'DESC' } });
   }
 
-  async adjustStock(dto: AdjustStockDto): Promise<Product> {
-    const settings = await this.settingsRepo.findOne({ where: {} });
+  async adjustStock(dto: AdjustStockDto, orgId: string, userName = 'کاربر'): Promise<Product> {
+    const settings = await this.settingsRepo.findOne({ where: { orgId } });
     const allowNegative = settings?.allowNegativeStock ?? false;
 
     return this.dataSource.transaction(async (manager) => {
-      const product = await manager.findOne(Product, { where: { id: dto.productId } });
+      const product = await manager.findOne(Product, { where: { id: dto.productId, orgId } });
       if (!product) throw new NotFoundException('محصول یافت نشد.');
 
       const current =
@@ -50,14 +50,15 @@ export class InventoryService {
       await manager.save(
         StockMovement,
         manager.create(StockMovement, {
+          orgId,
           productId: product.id,
           productName: product.name,
           type: dto.delta >= 0 ? 'in' : 'out',
           quantity: Math.abs(dto.delta),
           sourceWarehouse: whLabel,
           destinationWarehouse: '-',
-          date: '۱۴۰۵/۰۹/۲۵',
-          user: 'سارا محمدی',
+          date: new Intl.DateTimeFormat('fa-IR').format(new Date()),
+          user: userName,
           description: dto.description ?? (dto.delta >= 0 ? 'افزایش موجودی' : 'کاهش موجودی'),
         }),
       );

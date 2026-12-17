@@ -1,9 +1,13 @@
-import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('business_profiles')
 export class BusinessProfile {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
+
+  @Index()
+  @Column({ nullable: true })
+  orgId?: string;
 
   @Column({ default: 'فروشگاه دیجی‌آرتا' })
   businessName!: string;

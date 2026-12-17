@@ -28,13 +28,13 @@ export class BusinessRulesService {
     @InjectRepository(Quotation) private readonly quotationsRepo: Repository<Quotation>,
   ) {}
 
-  async evaluateInsights(): Promise<BusinessInsight[]> {
+  async evaluateInsights(orgId: string): Promise<BusinessInsight[]> {
     const [products, orders, customers, invoices, quotations] = await Promise.all([
-      this.productsRepo.find(),
-      this.ordersRepo.find(),
-      this.customersRepo.find(),
-      this.invoicesRepo.find(),
-      this.quotationsRepo.find(),
+      this.productsRepo.find({ where: { orgId } }),
+      this.ordersRepo.find({ where: { orgId } }),
+      this.customersRepo.find({ where: { orgId } }),
+      this.invoicesRepo.find({ where: { orgId } }),
+      this.quotationsRepo.find({ where: { orgId } }),
     ]);
 
     const insights: BusinessInsight[] = [];
