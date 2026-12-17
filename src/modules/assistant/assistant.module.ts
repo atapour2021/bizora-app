@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Module, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Module, Post, Req, Res } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Type } from 'class-transformer';
@@ -11,6 +11,7 @@ import { Customer } from '../customers/entities/customer.entity';
 import { Invoice } from '../invoices/entities/invoice.entity';
 import { Order } from '../orders/entities/order.entity';
 import { Product } from '../products/entities/product.entity';
+import { SubscriptionsService } from '../subscriptions/subscriptions.module';
 
 export class HistoryItemDto {
   @ApiProperty({ enum: ['user', 'assistant'] })
@@ -184,6 +185,7 @@ export class AssistantController {
   constructor(
     private readonly provider: RuleBasedAssistantProvider,
     private readonly aiGateway: AiGatewayService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   @Get('suggestions')
@@ -204,12 +206,24 @@ export class AssistantController {
   }
 
   @Post('chat')
-  async chat(@Body() dto: AssistantChatDto): Promise<AssistantResponse> {
+  async chat(
+    @Req() req: { user: { sub: string; role: string } },
+    @Body() dto: AssistantChatDto,
+  ): Promise<AssistantResponse> {
+    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, false);
     const { context, toolsUsed, pendingAction } = await this.provider.executeTools(dto.message);
     const result = await this.aiGateway.completeChat(
       `شما دستیار هوشمند بیزورا هستید. پاسخ را به فارسی دقیق، کوتاه و فقط بر اساس این داده‌های واقعی بنویسید:\n${context}`,
       dto.message,
       async () => context,
+    );
+    await this.subscriptions.recordUsage(
+      req.user.sub,
+      req.user.role,
+      'assistant',
+      result.provider,
+      Math.max(120, Math.round((dto.message.length + result.reply.length) / 3)),
+      false,
     );
     return {
       reply: result.reply,
@@ -220,7 +234,12 @@ export class AssistantController {
   }
 
   @Post('stream')
-  async stream(@Body() dto: AssistantChatDto, @Res() res: Response): Promise<void> {
+  async stream(
+    @Req() req: { user: { sub: string; role: string } },
+    @Body() dto: AssistantChatDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, false);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -252,6 +271,14 @@ export class AssistantController {
       async () => context,
     );
 
+    await this.subscriptions.recordUsage(
+      req.user.sub,
+      req.user.role,
+      'assistant',
+      result.provider,
+      Math.max(120, Math.round((dto.message.length + result.fullText.length) / 3)),
+      false,
+    );
     writeEvent('done', { provider: result.provider, fullText: result.fullText });
     res.end();
   }

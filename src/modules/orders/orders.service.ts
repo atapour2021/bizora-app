@@ -4,6 +4,8 @@ import { DataSource, Repository } from 'typeorm';
 import { toJalaliDate } from '../../common/utils/jalali.util';
 import { calcOrderTotals } from '../../common/utils/money.util';
 import { Customer } from '../customers/entities/customer.entity';
+import { Product } from '../products/entities/product.entity';
+import { BusinessSetting } from '../settings/entities/business-setting.entity';
 import { CreateOrderDto, UpdateOrderDto, UpdateOrderStatusDto } from './dto/orders.dto';
 import { Order, OrderStatus } from './entities/order.entity';
 import { OrderTimeline } from './entities/order-timeline.entity';
@@ -68,6 +70,22 @@ export class OrdersService {
       });
 
       const saved = await manager.save(Order, order);
+      const settings = await manager.findOne(BusinessSetting, { where: {} });
+      const allowNegative = settings?.allowNegativeStock ?? false;
+
+      for (const item of items) {
+        const prod = await manager.findOne(Product, { where: { id: item.productId } });
+        if (prod) {
+          const totalStock = prod.stockCentral + prod.stockStore + prod.stockOther;
+          if (!allowNegative && totalStock < item.quantity) {
+            throw new BadRequestException(`موجودی محصول «${prod.name}» کافی نیست.`);
+          }
+          prod.stockCentral = Math.max(0, prod.stockCentral - item.quantity);
+          prod.salesCount += item.quantity;
+          await manager.save(Product, prod);
+        }
+      }
+
       const customer = await manager.findOne(Customer, { where: { id: dto.customerId } });
       if (customer) {
         customer.ordersCount += 1;
@@ -87,16 +105,29 @@ export class OrdersService {
 
   async updateStatus(id: string, dto: UpdateOrderStatusDto): Promise<Order> {
     const order = await this.findOne(id);
-    const allowed = ALLOWED_TRANSITIONS[order.orderStatus] ?? [];
+    const prevStatus = order.orderStatus;
+    const allowed = ALLOWED_TRANSITIONS[prevStatus] ?? [];
     if (!allowed.includes(dto.status)) {
       throw new BadRequestException('تغییر وضعیت به حالت انتخاب‌شده مجاز نیست.');
     }
     order.orderStatus = dto.status;
     await this.repo.save(order);
+
+    if (prevStatus !== 'cancelled' && dto.status === 'cancelled') {
+      for (const item of order.items ?? []) {
+        const prod = await this.dataSource.getRepository(Product).findOne({ where: { id: item.productId } });
+        if (prod) {
+          prod.stockCentral += item.quantity;
+          prod.salesCount = Math.max(0, prod.salesCount - item.quantity);
+          await this.dataSource.getRepository(Product).save(prod);
+        }
+      }
+    }
+
     await this.dataSource.getRepository(OrderTimeline).save({
       order,
       status: dto.status,
-      date: '۱۴۰۵/۰۹/۲۵',
+      date: toJalaliDate(),
       note: dto.note ?? 'تغییر وضعیت سفارش',
     });
     return this.findOne(id);

@@ -37,8 +37,9 @@ export class UploadsController {
       }),
       limits: { fileSize: 5 * 1024 * 1024 },
       fileFilter: (_req, file, cb) => {
-        if (!file.mimetype.startsWith('image/')) {
-          cb(new BadRequestException('فقط فایل‌های تصویری مجاز هستند.'), false);
+        const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+        if (!allowed.includes(file.mimetype)) {
+          cb(new BadRequestException('فقط فرمت‌های PNG، JPG، WEBP و GIF مجاز هستند.'), false);
           return;
         }
         cb(null, true);

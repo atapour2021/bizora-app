@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, Injectable, Module, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Injectable, Module, Param, Post, Req } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsIn, IsOptional, IsString } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { Product } from '../products/entities/product.entity';
+import { SubscriptionsService } from '../subscriptions/subscriptions.module';
 import { ContentRecord } from './entities/content-record.entity';
 
 export class GenerateContentDto {
@@ -159,12 +160,38 @@ export class ContentStudioService {
 @ApiTags('Content Studio')
 @Controller('content-studio')
 export class ContentStudioController {
-  constructor(private readonly service: ContentStudioService) {}
+  constructor(
+    private readonly service: ContentStudioService,
+    private readonly subscriptions: SubscriptionsService,
+  ) {}
 
   @Get('history') findHistory(): Promise<ContentRecord[]> { return this.service.findHistory(); }
-  @Post('generate') generate(@Body() dto: GenerateContentDto): Promise<ContentRecord> { return this.service.generate(dto); }
-  @Post('generate-image') generateImage(@Body() dto: GenerateImageDto) { return this.service.generateImage(dto); }
-  @Post('generate-bundle') generateBundle(@Body() dto: GenerateBundleDto) { return this.service.generateBundle(dto); }
+
+  @Post('generate')
+  async generate(@Req() req: { user: { sub: string; role: string } }, @Body() dto: GenerateContentDto): Promise<ContentRecord> {
+    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, false);
+    const res = await this.service.generate(dto);
+    await this.subscriptions.recordUsage(req.user.sub, req.user.role, 'content_studio', 'ai', 350, false);
+    return res;
+  }
+
+  @Post('generate-image')
+  async generateImage(@Req() req: { user: { sub: string; role: string } }, @Body() dto: GenerateImageDto) {
+    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, true);
+    const res = await this.service.generateImage(dto);
+    await this.subscriptions.recordUsage(req.user.sub, req.user.role, 'content_studio', res.provider, 800, true);
+    return res;
+  }
+
+  @Post('generate-bundle')
+  async generateBundle(@Req() req: { user: { sub: string; role: string } }, @Body() dto: GenerateBundleDto) {
+    const isImage = dto.mode === 'image' || dto.mode === 'text_image';
+    await this.subscriptions.assertCanUseAi(req.user.sub, req.user.role, isImage);
+    const res = await this.service.generateBundle(dto);
+    await this.subscriptions.recordUsage(req.user.sub, req.user.role, 'content_studio', 'ai', isImage ? 900 : 350, isImage);
+    return res;
+  }
+
   @Delete(':id') remove(@Param('id') id: string): Promise<{ deleted: boolean }> { return this.service.remove(id); }
 }
 

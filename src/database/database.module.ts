@@ -25,6 +25,11 @@ import { QuotationItem } from '../modules/quotations/entities/quotation-item.ent
 import { Quotation } from '../modules/quotations/entities/quotation.entity';
 import { BusinessProfile } from '../modules/settings/entities/business-profile.entity';
 import { BusinessSetting } from '../modules/settings/entities/business-setting.entity';
+import { AiUsageLog } from '../modules/subscriptions/entities/ai-usage-log.entity';
+import { Plan } from '../modules/subscriptions/entities/plan.entity';
+import { UserSubscription } from '../modules/subscriptions/entities/user-subscription.entity';
+import { WalletTransaction } from '../modules/subscriptions/entities/wallet-transaction.entity';
+import { Wallet } from '../modules/subscriptions/entities/wallet.entity';
 import { Role } from '../modules/users/entities/role.entity';
 import { User } from '../modules/users/entities/user.entity';
 import { UsersModule } from '../modules/users/users.module';
@@ -57,6 +62,11 @@ const ALL_ENTITIES = [
   BusinessProfile,
   BusinessSetting,
   ContentRecord,
+  Plan,
+  UserSubscription,
+  AiUsageLog,
+  Wallet,
+  WalletTransaction,
 ];
 
 @Global()
